@@ -524,6 +524,9 @@ def cli():
                     elif slot_id >= 1:
                         slot_id = slot_id + 24
                     only_key.setslot(slot_id, MessageField.LABEL, sys.argv[4])
+                elif len(sys.argv) == 5:
+                    # setkey <slot> <type> <hex>, no feature letter (e.g. HMAC)
+                    only_key.setkey(slot_id, sys.argv[3], '', sys.argv[4])
                 else:
                     only_key.setkey(slot_id, sys.argv[3], sys.argv[4], sys.argv[5])
             except Exception as e:
@@ -1313,7 +1316,10 @@ def cli():
                         only_key.setslot(slot_id, MessageField.LABEL, data[3])
                     else:
                         key = prompt_pass()
-                        only_key.setkey(slot_id, data[2], data[3], key)
+                        # The feature letter is optional: "setkey HMAC1 h" is
+                        # the documented way to set an HMAC key.
+                        features = data[3] if len(data) > 3 else ''
+                        only_key.setkey(slot_id, data[2], features, key)
                 except:
                     print(sys.exc_info()[0])
                     print('Input error. See available commands with examples here https://docs.crp.to/command-line.html')
