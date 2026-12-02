@@ -428,6 +428,25 @@ class OnlyKey(object):
     def read_chunk(self, timeout_ms=100):
         return self.read_bytes(MAX_INPUT_REPORT_SIZE, timeout_ms=timeout_ms)
 
+    def _drain_quiet(self, quiet_reads=4, max_reads=200):
+        """Read and discard reports until the device has been silent for
+        quiet_reads x 100 ms.
+
+        A label reply is one report per slot, and an OnlyKey DUO sends its
+        24 slot labels with gaps longer than 100 ms between some of them. A
+        drain that stopped at the first empty read, or after a fixed count,
+        left the rest queued, and the next command read them as its answer
+        (a slot label taken for a public key, for example)."""
+        empty = 0
+        for _ in range(max_reads):
+            r = self._hid.read(MAX_INPUT_REPORT_SIZE, timeout_ms=100)
+            if r and any(r):
+                empty = 0
+            else:
+                empty += 1
+                if empty >= quiet_reads:
+                    break
+
     def getlabels(self):
         """Fetch the list of `Slot` from the OnlyKey.
 
@@ -454,7 +473,7 @@ class OnlyKey(object):
         time.sleep(0.5)
         slots = []
         for _ in range(24):
-            data = self.read_string().split('|')
+            data = self.read_string(timeout_ms=500).split('|')   # see getkeylabels()
             # A device with fewer labels than the loop count stops answering,
             # and read_string() returns ''. ord('') is a TypeError, so the
             # command died rather than finishing with the labels it had:
@@ -467,6 +486,7 @@ class OnlyKey(object):
                 slot_number = slot_number - 6
             if 1 <= slot_number <= 24:
                 slots.append(Slotduo(slot_number, label=data[1]))
+        self._drain_quiet()
         return slots
 
     def getkeylabels(self):
@@ -478,13 +498,16 @@ class OnlyKey(object):
         time.sleep(0)
         slots = []
         for _ in range(20):
-            data = self.read_string().split('|')
+            # 500 ms, not 100: the device sends one report per label and can
+            # pause between them, and a short timeout ended the loop early with
+            # the rest of the labels still queued for the next command.
+            data = self.read_string(timeout_ms=500).split('|')
             if not data[0]:   # see getduolabels() above - same empty-read guard
                 break
             slot_number = ord(data[0])
             if 25 <= slot_number <= 44:
                 slots.append(Slot(slot_number, label=data[1]))
-
+        self._drain_quiet()
         return slots
 
     def getcapabilities(self):
@@ -498,9 +521,9 @@ class OnlyKey(object):
         first = self.read_bytes(MAX_INPUT_REPORT_SIZE, timeout_ms=500)
         caps = parse_capabilities(first)
         if caps is None:
-            for _ in range(12):  # old firmware: drain the slot-label reply
-                if not self.read_bytes(MAX_INPUT_REPORT_SIZE, timeout_ms=100):
-                    break
+            # Firmware without the report (3.1.0 and older) answers with its
+            # slot labels: 12 on an OnlyKey, 24 on a DUO. Drain all of them.
+            self._drain_quiet()
         return caps
 
     def is_duo(self):
