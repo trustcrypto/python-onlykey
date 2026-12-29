@@ -751,13 +751,15 @@ def cli():
         elif sys.argv[1] == 'webcryptpolicy':
             # Field 31 bitfield: 0 = derived keys only (stored-key PGP off,
             # extension on), 1 = also allow stored-key PGP over FIDO2,
-            # 2 = disable the FIDO2 extension entirely, 3 = both bits.
+            # 2 = disable the FIDO2 extension entirely, 4 = allow FIDO2
+            # hmac-secret without a touch (firmware 3.1.2 or newer); add the
+            # values to combine them (0-7).
             # Never written (new or upgraded key) behaves as 1, like v3.0.4.
             # The firmware refuses undefined bits rather than masking them,
             # so the host validates the same range instead of guessing.
-            if len(sys.argv) < 3 or sys.argv[2] not in ('0', '1', '2', '3'):
-                print('webcryptpolicy [0 | 1 = allow stored-key PGP over FIDO2 |'
-                      ' 2 = disable FIDO2 extension | 3 = both]')
+            if len(sys.argv) < 3 or sys.argv[2] not in ('0', '1', '2', '3', '4', '5', '6', '7'):
+                print('webcryptpolicy [0-7: 0 = derived keys only | +1 = allow stored-key PGP over FIDO2 |'
+                      ' +2 = disable FIDO2 extension | +4 = allow FIDO2 hmac-secret without a touch]')
                 sys.exit(1)
             only_key.setslot(1, WEBCRYPTPOLICY_FIELD, int(sys.argv[2]))
         elif sys.argv[1] == 'backupkeymode':
