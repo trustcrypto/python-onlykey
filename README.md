@@ -213,6 +213,11 @@ Add the values to combine them (0-7):
 0 = Derived keys only (stored keys / PGP not available to the web app); 1 = Also allow stored keys (PGP) from the web app; 2 = Turn the web app extension off entirely; 4 = Allow FIDO2 hmac-secret without a button press (firmware v3.1.2 or newer), for tools that unlock without a touch such as `systemd-cryptenroll --fido2-with-user-presence=no`
 Until this is set the key behaves as older firmware did: the web app may use stored keys. From firmware v3.1.2, hmac-secret needs a button press unless 4 is included.
 
+#### hmacsecretmode [0|1] [webcrypt]
+FIDO2 hmac-secret (used by disk-unlock tools such as `systemd-cryptenroll`) and the button press. Requires firmware v3.1.2 or newer and config mode.
+0 = Button press required (default); 1 = Also without a press, for tools that unlock without a touch such as `systemd-cryptenroll --fido2-with-user-presence=no`.
+This is stored in the same setting as Webcrypt Access, which the key cannot report, so the Webcrypt Access choice is written too: give it as the second value (1 = stored and derived keys, the default; 0 = derived keys only; 2 = web app extension off), or answer the prompt. For example `onlykey-cli hmacsecretmode 1 1`. Same as `webcryptpolicy` with 4 added.
+
 #### hmackeymode [num]
 Enable or disable button press for HMAC challenge-response
 0 = Button Press Required (default); 1 = Button Press Not Required.
