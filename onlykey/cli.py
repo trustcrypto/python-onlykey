@@ -105,6 +105,42 @@ def _pqc_input_bytes(arg):
     return bytes.fromhex(arg.strip())
 
 
+HMACSECRET_USAGE = (
+    'hmacsecretmode <0|1> [webcrypt]\n'
+    '  0 = FIDO2 hmac-secret needs a button press (default)\n'
+    '  1 = FIDO2 hmac-secret also without a press, for tools that unlock without a touch\n'
+    '      such as systemd-cryptenroll --fido2-with-user-presence=no (firmware 3.1.2 or newer)\n'
+    '  webcrypt = the Webcrypt Access choice written with it (same byte, the key cannot be read back):\n'
+    '      1 = stored and derived keys (default) | 0 = derived keys only | 2 = web app extension off\n'
+    'Needs config mode.')
+
+
+def _hmacsecretmode_value(args, ask=True):
+    """Field 31 value for `hmacsecretmode <0|1> [webcrypt]`, or None if the arguments are wrong.
+
+    hmac-secret without a press is bit 2 (4) of the webcrypt policy byte, which
+    also holds Webcrypt Access, and the key cannot report the current byte. So
+    the Webcrypt Access choice is written too: from the second argument, else
+    asked for in a terminal, else the default 1 (what an unwritten key does).
+    """
+    if not args or args[0] not in ('0', '1'):
+        return None
+    if len(args) > 1:
+        webcrypt = args[1]
+    elif ask and sys.stdin.isatty():
+        webcrypt = input('Webcrypt Access is saved with this setting. '
+                         '1 = stored and derived keys (default), 0 = derived keys only, '
+                         '2 = web app extension off [1]: ').strip() or '1'
+    else:
+        webcrypt = '1'
+    if webcrypt not in ('0', '1', '2'):
+        return None
+    if len(args) == 1:
+        print('Webcrypt Access: %s' % {'0': 'derived keys only', '1': 'stored and derived keys',
+                                        '2': 'web app extension off'}[webcrypt])
+    return int(webcrypt) | (4 if args[0] == '1' else 0)
+
+
 def cli():
 
     logging.basicConfig(level=logging.DEBUG)
@@ -762,6 +798,13 @@ def cli():
                       ' +2 = disable FIDO2 extension | +4 = allow FIDO2 hmac-secret without a touch]')
                 sys.exit(1)
             only_key.setslot(1, WEBCRYPTPOLICY_FIELD, int(sys.argv[2]))
+        elif sys.argv[1] == 'hmacsecretmode':
+            # Friendlier front end for webcryptpolicy bit 2 (+4).
+            value = _hmacsecretmode_value(sys.argv[2:4])
+            if value is None:
+                print(HMACSECRET_USAGE)
+                sys.exit(1)
+            only_key.setslot(1, WEBCRYPTPOLICY_FIELD, value)
         elif sys.argv[1] == 'backupkeymode':
              only_key.setslot(1, MessageField.BACKUPMODE, int(sys.argv[2]))
         elif sys.argv[1] == 'keylayout':
@@ -1421,6 +1464,15 @@ def cli():
             elif data[0] == 'webcryptpolicy':
                 try:
                     only_key.setslot(1, WEBCRYPTPOLICY_FIELD, int(data[1]))
+                except:
+                    continue
+            elif data[0] == 'hmacsecretmode':
+                value = _hmacsecretmode_value(data[1:3])
+                if value is None:
+                    print(HMACSECRET_USAGE)
+                    continue
+                try:
+                    only_key.setslot(1, WEBCRYPTPOLICY_FIELD, value)
                 except:
                     continue
             elif data[0] == 'storedkeymode':
