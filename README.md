@@ -317,6 +317,9 @@ Installed with `pip3 install "onlykey[age]"`. Lets [age](https://age-encryption.
   - `age-plugin-onlykey --derived --label NAME --recipient` - a derived recipient for a label; the private key never leaves the device and the same label gives the same recipient in the OnlyKey web app
   - add `--native` to `--recipient` to print the same key as age's own post-quantum recipient (`age1pq1...`). age 1.3+, [typage](https://github.com/FiloSottile/typage), and [rage](https://github.com/str4d/rage) or older age with `age-plugin-pq` can then encrypt to the OnlyKey without this plugin installed; decryption still uses the OnlyKey identity.
 
+  - `age -e -i onlykey-identity.txt` encrypts to the key behind an identity file: the plugin asks the OnlyKey for the public key (the OnlyKey must be plugged in, unlocked and not in config mode).
+  - If a file is encrypted to several post-quantum recipients, put the OnlyKey recipient first (`-r` order). age's post-quantum format does not say which recipient a copy of the file key is for, so the plugin tries them in order, and each try needs a confirmation on the OnlyKey.
+
 Files are standard age v1 (`mlkem768x25519` stanzas per the [age specification](https://github.com/C2SP/C2SP/blob/main/age.md)): what the plugin or the OnlyKey web app writes opens in age, rage and typage, and the other way around. Tested against age 1.3.2 and 1.1.1, rage 0.12.1 and typage 0.3.1.
 
 ### FIDO2 Config Options

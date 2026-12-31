@@ -362,12 +362,17 @@ def unwrap_callback(identities, stanzas_per_file):
 
 
 def wrap_callback(recipients, identities, file_keys):
-    """Plugin recipient-v1 callback: wrap file keys for OnlyKey recipients."""
-    from onlykey.age_plugin.onlykey_hid import OnlyKeyPQ
+    """Plugin recipient-v1 callback: wrap file keys for OnlyKey recipients.
+
+    age passes identities here when encrypting with ``age -e -i``. Each one is
+    turned into its recipient by asking the OnlyKey for the public key: the
+    key in the identity's slot, or the key derived from its label.
+    """
     from onlykey.age_plugin.xwing import xwing_encaps_host, seal_file_key
+    from onlykey.age_plugin import derived_xwing as dx
 
     results = []
-    dev = None
+    pubkeys = []
 
     for recipient in recipients:
         try:
@@ -377,6 +382,29 @@ def wrap_callback(recipients, identities, file_keys):
 
         if len(pk) != 1216:
             continue
+        pubkeys.append(pk)
+
+    if identities:
+        from onlykey.age_plugin.onlykey_hid import OnlyKeyPQ
+        dev = None
+        for identity in identities:
+            derived = dx.decode_identity(identity)
+            if derived:
+                dev = dev or OnlyKeyPQ()
+                pubkeys.append(bytes(dev.derive_recipient(derived["label"])))
+                continue
+            try:
+                slot = validate_ecc_slot(decode_identity(identity)["slot"])
+            except ValueError:
+                continue
+            dev = dev or OnlyKeyPQ()
+            pubkeys.append(bytes(dev.xwing_getpubkey(slot)))
+
+    seen = set()
+    for pk in pubkeys:
+        if pk in seen:
+            continue
+        seen.add(pk)
 
         for file_idx, file_key in file_keys:
             # X-Wing encapsulate (host-side)
