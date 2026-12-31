@@ -299,13 +299,14 @@ class OnlyKey(object):
          # Append the raw payload, expect a string or a list of int
         if payload:
             if isinstance(payload, (str, str)):
-                logging.debug('payload="%s"', payload)
+                # Length only: payloads carry passwords and key material.
+                logging.debug('payload: %d characters', len(payload))
                 if from_ascii==True:
                     raw_bytes.extend(str.encode(payload))
                 else:
                     raw_bytes.extend(bytearray.fromhex(payload))
             elif isinstance(payload, list) or isinstance(payload, bytearray):
-                logging.debug('payload=%s', payload)
+                logging.debug('payload: %d bytes', len(payload))
                 raw_bytes.extend(payload)
             elif isinstance(payload, int):
                 logging.debug('payload=%d', payload)
@@ -375,9 +376,9 @@ class OnlyKey(object):
     def read_bytes(self, n=64, to_bytes=False, timeout_ms=100):
         """Read n bytes and return an array of uint8 (int)."""
         out = self._hid.read(n, timeout_ms=timeout_ms)
-        logging.debug('read="%s"', ''.join([chr(c) for c in out]))
+        # Length only: replies include decrypted data and shared secrets.
+        logging.debug('read %d bytes', len(out))
         outstr = bytearray(out)
-        logging.debug('outstring="%s"', outstr)
         if outstr.decode(errors="ignore").find("UNINITIALIZED") != -1:
             raise RuntimeError('No PIN set, You must set a PIN first')
         elif outstr.decode(errors="ignore").find("INITIALIZED") != -1:
