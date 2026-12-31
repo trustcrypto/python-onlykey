@@ -123,10 +123,32 @@ def decode_identity(identity: str) -> dict:
 
 
 
-def cmd_generate(slot: int = DEFAULT_XWING_SLOT):
+def confirm_replace(slot: int, assume_yes: bool = False, stdin=None, ask=None) -> bool:
+    """Ask before generating into a slot: that replaces any key already there.
+
+    The question goes to stderr, because stdout is the identity file. Scripts
+    are not held up: with --yes, or when stdin is not a terminal, the answer is
+    yes.
+    """
+    stdin = sys.stdin if stdin is None else stdin
+    if assume_yes or not stdin.isatty():
+        return True
+    if ask is None:
+        def ask(question):
+            print(question, end="", file=sys.stderr, flush=True)
+            return stdin.readline()
+    answer = ask(f"This replaces any key already stored in ECC slot {slot} (ECC{slot - 100}). "
+                 "Continue? [y/N] ")
+    return answer.strip().lower() in ("y", "yes")
+
+
+def cmd_generate(slot: int = DEFAULT_XWING_SLOT, assume_yes: bool = False):
     """Generate X-Wing keypair on OnlyKey and print recipient/identity."""
     from onlykey.age_plugin.onlykey_hid import OnlyKeyPQ
 
+    if not confirm_replace(slot, assume_yes):
+        print("Nothing was changed.", file=sys.stderr)
+        sys.exit(1)
     print(f"Generating X-Wing keypair on OnlyKey (ECC slot {slot})...", file=sys.stderr)
     dev = OnlyKeyPQ()
     pk = dev.xwing_keygen(slot)
@@ -465,7 +487,7 @@ def main():
 
     # Direct invocation modes
     if "--generate" in args or "-g" in args:
-        cmd_generate(slot)
+        cmd_generate(slot, assume_yes="--yes" in args or "-y" in args)
     elif "--recipient" in args or "-r" in args:
         cmd_recipient(slot, native="--native" in args)
     elif "--identity" in args or "-i" in args:
@@ -485,6 +507,7 @@ def main():
         print("  --native      With --recipient: print it as age1pq1... (no plugin needed to encrypt)")
         print("  --identity    Print identity file for decryption")
         print("  --slot N      User ECC slot 101-116 to use (default 101)")
+        print("  --yes         With --generate: do not ask before replacing the key in the slot")
         print("  --help        Show full help")
         print()
         print("Quick start:")

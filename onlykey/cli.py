@@ -105,6 +105,69 @@ def _pqc_input_bytes(arg):
     return bytes.fromhex(arg.strip())
 
 
+def _take_flag(argv, *names):
+    """Remove the given flags from argv; True if any was there."""
+    found = False
+    for name in names:
+        while name in argv:
+            argv.remove(name)
+            found = True
+    return found
+
+
+def _confirm_replace(slot_name, assume_yes=False, stdin=None, ask=input):
+    """Ask before a key is generated into a slot, because that replaces any key
+    already stored there and the device cannot be asked in config mode.
+
+    Scripts are not held up: with --yes, or when stdin is not a terminal, the
+    answer is yes.
+    """
+    stdin = sys.stdin if stdin is None else stdin
+    if assume_yes or not stdin.isatty():
+        return True
+    answer = ask('This replaces any key already stored in {}. Continue? [y/N] '.format(slot_name))
+    return answer.strip().lower() in ('y', 'yes')
+
+
+def _loadkey_args(args):
+    """Parse `loadkey <keyfile> [slot] [features] [key number]`.
+
+    Returns (keyfile, slot, features, key_index).
+    """
+    keyfile = args[0]
+    slot = 99  # auto by default
+    features = ''
+    key_index = None
+    if len(args) > 1:
+        slot_arg = args[1]
+        if slot_arg == 'auto':
+            slot = 99
+        elif slot_arg.startswith('RSA'):
+            slot = int(slot_arg[3:])
+        elif slot_arg.startswith('ECC'):
+            slot = 100 + int(slot_arg[3:])
+        else:
+            slot = int(slot_arg)
+    if len(args) > 2:
+        features = args[2]
+    if len(args) > 3:
+        key_index = int(args[3])
+    if slot != 99 and features not in ('d', 's', 'b'):
+        # Said here too, before the passphrase is asked for.
+        raise RuntimeError(
+            'Say what the key is for: s (signing), d (decryption) or b (backup). '
+            'For example: loadkey <keyfile> RSA2 s')
+    return keyfile, slot, features, key_index
+
+
+LOADKEY_USAGE = (
+    'Usage: loadkey <keyfile> [slot] [features] [key number]\n'
+    '  slot: RSA1-RSA4, ECC1-ECC16, or auto (default)\n'
+    '  features: s (signing), d (decryption), b (backup). Required with a named slot;\n'
+    '            s loads the signing key from the file, d and b the encryption key\n'
+    '  key number: load this key from the file instead (0 = primary key, 1 = first subkey)')
+
+
 HMACSECRET_USAGE = (
     'hmacsecretmode <0|1> [webcrypt]\n'
     '  0 = FIDO2 hmac-secret needs a button press (default)\n'
@@ -171,6 +234,8 @@ def cli():
     def prompt_pin():
         print('Press any key when finished entering PIN')
         return
+
+    assume_yes = _take_flag(sys.argv, '--yes', '-y')
 
     if len(sys.argv) > 1:
         if sys.argv[1] == 'settime':
@@ -539,6 +604,9 @@ def cli():
                     return
                 if (sys.argv[1]=='genkey'):
                     if (slot_id > 100 and (sys.argv[3] in ('x', 'n', 's', 'c', 'm', 'w'))):
+                        if not _confirm_replace(sys.argv[2], assume_yes):
+                            print('Nothing was changed.')
+                            return
                         only_key.setkey(slot_id, sys.argv[3], sys.argv[4], 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff')
                     else:
                         # No composite entry here on purpose. genkey sends the
@@ -601,7 +669,17 @@ def cli():
                     print('loadpqc <keyfile> [PQC1-PQC4] [passphrase]')
                     sys.exit(1)
                 passphrase = sys.argv[4] if len(sys.argv) > 4 else None
-                blob = pgp_bridge.composite_blob(path=keyfile, passphrase=passphrase)
+                try:
+                    blob = pgp_bridge.composite_blob(path=keyfile, passphrase=passphrase)
+                except RuntimeError as e:
+                    # A protected key file and no passphrase argument: ask for
+                    # it, so it need not be typed on the command line.
+                    if passphrase or 'passphrase required' not in str(e) or not sys.stdin.isatty():
+                        raise
+                    passphrase = prompt('Passphrase: ',
+                                        is_password=Condition(lambda: hidden[0]),
+                                        key_bindings=key_bindings)
+                    blob = pgp_bridge.composite_blob(path=keyfile, passphrase=passphrase)
                 # Raises if the device refused the load, so the success line
                 # below is only ever printed for a load that happened. There is
                 # no readback for a composite key - okcrypto_getpubkey() has no
@@ -817,36 +895,19 @@ def cli():
              only_key.setslot(1, MessageField.HMACMODE, int(sys.argv[2]))
         elif sys.argv[1] == 'loadkey':
             try:
-                # loadkey <keyfile> [slot] [features]
-                # slot: RSA1-RSA4, ECC1-ECC16, or 'auto' (default)
-                # features: d (decryption), s (signing), b (backup)
-                keyfile = sys.argv[2]
-                slot = 99  # auto by default
-                features = ''
-                if len(sys.argv) > 3:
-                    slot_arg = sys.argv[3]
-                    if slot_arg == 'auto':
-                        slot = 99
-                    elif slot_arg.startswith('RSA'):
-                        slot = int(slot_arg[3:])
-                    elif slot_arg.startswith('ECC'):
-                        slot = 100 + int(slot_arg[3:])
-                    else:
-                        slot = int(slot_arg)
-                if len(sys.argv) > 4:
-                    features = sys.argv[4]
+                # loadkey <keyfile> [slot] [features] [key number]
+                keyfile, slot, features, key_index = _loadkey_args(sys.argv[2:])
                 with open(keyfile, 'r') as f:
                     key_data = f.read()
                 passphrase = prompt('Passphrase: ',
                                    is_password=Condition(lambda: hidden[0]),
                                    key_bindings=key_bindings)
-                only_key.loadkey(key_data, passphrase, slot=slot, key_features=features)
+                only_key.loadkey(key_data, passphrase, slot=slot, key_features=features,
+                                 key_index=key_index)
             except Exception as e:
                 print('Error loading key: {}'.format(str(e)))
-                print('Usage: onlykey-cli loadkey <keyfile> [slot] [features]')
-                print('  slot: RSA1-RSA4, ECC1-ECC16, or auto (default)')
-                print('  features: d (decryption), s (signing), b (backup)')
-                return
+                print(LOADKEY_USAGE)
+                sys.exit(1)
         elif sys.argv[1] == 'restore':
             try:
                 backupfile = sys.argv[2]
@@ -1342,6 +1403,9 @@ def cli():
                 try:
                     if (data[0]=='genkey'):
                         if (slot_id > 100 and (data[2] in ('x', 'n', 's', 'c', 'm', 'w'))):
+                            if not _confirm_replace(data[1], assume_yes):
+                                print('Nothing was changed.')
+                                continue
                             only_key.setkey(slot_id, data[2], data[3], 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff')
                         else:
                             print('Input error. See available commands with examples here https://docs.crp.to/command-line.html')
@@ -1517,32 +1581,17 @@ def cli():
                     continue
             elif data[0] == 'loadkey':
                 try:
-                    keyfile = data[1]
-                    slot = 99
-                    features = ''
-                    if len(data) > 2:
-                        slot_arg = data[2]
-                        if slot_arg == 'auto':
-                            slot = 99
-                        elif slot_arg.startswith('RSA'):
-                            slot = int(slot_arg[3:])
-                        elif slot_arg.startswith('ECC'):
-                            slot = 100 + int(slot_arg[3:])
-                        else:
-                            slot = int(slot_arg)
-                    if len(data) > 3:
-                        features = data[3]
+                    keyfile, slot, features, key_index = _loadkey_args(data[1:])
                     with open(keyfile, 'r') as f:
                         key_data = f.read()
                     passphrase = prompt('Passphrase: ',
                                        is_password=Condition(lambda: hidden[0]),
                                        key_bindings=key_bindings)
-                    only_key.loadkey(key_data, passphrase, slot=slot, key_features=features)
+                    only_key.loadkey(key_data, passphrase, slot=slot, key_features=features,
+                                     key_index=key_index)
                 except Exception as e:
                     print('Error loading key: {}'.format(str(e)))
-                    print('Usage: loadkey <keyfile> [slot] [features]')
-                    print('  slot: RSA1-RSA4, ECC1-ECC16, or auto (default)')
-                    print('  features: d (decryption), s (signing), b (backup)')
+                    print(LOADKEY_USAGE)
                     continue
             elif data[0] == 'restore':
                 try:
