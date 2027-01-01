@@ -64,6 +64,11 @@ class _LazyOnlyKey(object):
         ok = object.__getattribute__(self, '_ok')
         if ok is None:
             ok = OnlyKey()
+            if not hasattr(ok, '_hid'):
+                # No device on the bus: say so instead of failing later with a
+                # traceback on the first read or write.
+                print('No OnlyKey found. Plug in your OnlyKey and try again.', file=sys.stderr)
+                sys.exit(1)
             object.__setattr__(self, '_ok', ok)
         return ok
 
@@ -74,7 +79,7 @@ class _LazyOnlyKey(object):
         """Close the HID handle if a command opened one - and never open one to
         close it, which is what the exit handler did through the proxy."""
         ok = object.__getattribute__(self, '_ok')
-        if ok is not None:
+        if ok is not None and hasattr(ok, '_hid'):
             ok._hid.close()
 
     def __setattr__(self, name, value):
@@ -141,9 +146,24 @@ def _hmacsecretmode_value(args, ask=True):
     return int(webcrypt) | (4 if args[0] == '1' else 0)
 
 
+def _debug_requested(argv=None, environ=None):
+    """True when the user asked for the debug log: --debug or ONLYKEY_DEBUG=1.
+
+    --debug is taken out of argv so the commands never see it.
+    """
+    argv = sys.argv if argv is None else argv
+    environ = os.environ if environ is None else environ
+    wanted = environ.get('ONLYKEY_DEBUG', '') not in ('', '0')
+    while '--debug' in argv:
+        argv.remove('--debug')
+        wanted = True
+    return wanted
+
+
 def cli():
 
-    logging.basicConfig(level=logging.DEBUG)
+    # Quiet unless asked: the debug log is for troubleshooting.
+    logging.basicConfig(level=logging.DEBUG if _debug_requested() else logging.WARNING)
 
     # Control-T handling
     hidden = [True]  # Nonlocal

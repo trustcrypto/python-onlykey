@@ -107,6 +107,9 @@ A command line tool for setting PIN on OnlyKey (Initial Configuration)
 
 ### General Options
 
+#### --debug
+onlykey-cli prints only results. Add `--debug` to any command (or set `ONLYKEY_DEBUG=1`) to see the message log when troubleshooting, for example `onlykey-cli --debug fwversion`. The log shows message types and sizes, not their contents.
+
 #### version
 Displays the version of the app
 
