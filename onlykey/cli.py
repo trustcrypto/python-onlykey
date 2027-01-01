@@ -980,7 +980,11 @@ def cli():
             only_key.displaycapabilities()
         elif sys.argv[1] == 'fwversion':
             only_key.set_time(time.time())
-            okversion = only_key.read_string()
+            # Returns as soon as the key answers; the longer wait is only for a slow one.
+            okversion = only_key.read_string(timeout_ms=1000)
+            if not okversion:
+                print('No answer from the OnlyKey.', file=sys.stderr)
+                sys.exit(1)
             print(okversion[8:])
         elif sys.argv[1] == 'change-pin':
             if len(sys.argv) > 2:
@@ -1783,6 +1787,11 @@ def cli():
                 except:
                     continue
 
+# What the key answers when it cannot run a command. Shown as it is, without a traceback.
+_KEY_STATE_ERRORS = ('OnlyKey is locked, enter PIN to unlock',
+                     'No PIN set, You must set a PIN first')
+
+
 def main():
     try:
         atexit.register(exit_handler)
@@ -1792,6 +1801,11 @@ def main():
         print()
         print('Bye!')
         pass
+    except RuntimeError as e:
+        if str(e) not in _KEY_STATE_ERRORS:
+            raise
+        print(str(e), file=sys.stderr)
+        sys.exit(1)
 
 def exit_handler():
     only_key.close_if_open()
