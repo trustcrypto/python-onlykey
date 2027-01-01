@@ -73,6 +73,20 @@ def derived_label_tag(label):
     return hashlib.sha256(label.encode("utf-8")).digest()
 
 
+def short_reply(what, got, expected):
+    """The error for a reply of the wrong size.
+
+    An empty reply to a read or decrypt request usually means the OnlyKey is in
+    config mode: there it answers key loading and settings only, and says
+    nothing to anything else.
+    """
+    message = f"{what}: got {got} bytes, expected {expected}"
+    if got == 0:
+        message += (". The OnlyKey did not answer. If it is in config mode, unplug it, "
+                    "plug it back in and unlock it: keys cannot be read or used in config mode")
+    return RuntimeError(message)
+
+
 class OnlyKeyPQ:
     """Post-quantum KEM interface to OnlyKey hardware."""
 
@@ -200,7 +214,7 @@ class OnlyKeyPQ:
             timeout_ms=10000,
         )
         if len(pk) != XWING_PK_SIZE:
-            raise RuntimeError(f"X-Wing getpubkey: got {len(pk)} bytes, expected {XWING_PK_SIZE}")
+            raise short_reply("X-Wing getpubkey", len(pk), XWING_PK_SIZE)
         return pk
 
     def xwing_decaps(self, ciphertext, slot=DEFAULT_XWING_SLOT):
@@ -210,7 +224,7 @@ class OnlyKeyPQ:
             raise ValueError(f"X-Wing CT must be {XWING_CT_SIZE} bytes, got {len(ciphertext)}")
         ss = self._decaps(ciphertext, slot)
         if len(ss) != XWING_SS_SIZE:
-            raise RuntimeError(f"X-Wing decaps: got {len(ss)} bytes, expected {XWING_SS_SIZE}")
+            raise short_reply("X-Wing decaps", len(ss), XWING_SS_SIZE)
         return ss
 
     # ---- Derived (label-based) X-Wing ------------------------------------
@@ -246,9 +260,7 @@ class OnlyKeyPQ:
             timeout_ms=10000,
         )
         if len(resp) != XWING_PK_SIZE:
-            raise RuntimeError(
-                f"derived recipient: got {len(resp)} bytes, expected {XWING_PK_SIZE}"
-            )
+            raise short_reply("derived recipient", len(resp), XWING_PK_SIZE)
         return resp
 
     def derive_decaps(self, label, ciphertext):
@@ -283,9 +295,7 @@ class OnlyKeyPQ:
         )
         resp = self._read_response(expected_size=XWING_SS_SIZE, timeout_ms=30000)
         if len(resp) != XWING_SS_SIZE:
-            raise RuntimeError(
-                f"derived decaps: got {len(resp)} bytes, expected {XWING_SS_SIZE}"
-            )
+            raise short_reply("derived decaps", len(resp), XWING_SS_SIZE)
         return resp
 
     def mlkem_keygen(self, slot=DEFAULT_MLKEM_SLOT):
