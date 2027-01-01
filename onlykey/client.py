@@ -723,7 +723,7 @@ class OnlyKey(object):
         global slotnum
         slotnum = slot
 
-    def loadkey(self, key_ascii_armor, passphrase, slot=99, key_features=''):
+    def loadkey(self, key_ascii_armor, passphrase, slot=99, key_features='', key_index=None):
         """Load an OpenPGP private key (RSA or ECC) onto the OnlyKey.
 
         Parses the PGP armored key, extracts private key material (p/q for RSA,
@@ -734,7 +734,11 @@ class OnlyKey(object):
             key_ascii_armor: ASCII-armored PGP private key string
             passphrase: Passphrase to decrypt the PGP key
             slot: Key slot number (1-4 for RSA, 101-116 for ECC, or 99 for auto)
-            key_features: 'd' for decryption, 's' for signing, 'b' for backup
+            key_features: 'd' for decryption, 's' for signing, 'b' for backup.
+                Required with a named slot; it also picks the key from the
+                file: 's' the signing key, 'd'/'b' the encryption key.
+            key_index: load this key from the file instead (0 = primary key,
+                1 = first subkey, ...), with a named slot.
         """
         from . import pgp_bridge
         parsed = pgp_bridge.parse_armored(key_ascii_armor, passphrase)
@@ -750,12 +754,14 @@ class OnlyKey(object):
             if k.get('kind') == 'rsa':
                 keys.append({'name': k['name'],
                              'p': binascii.unhexlify(k['p']),
-                             'q': binascii.unhexlify(k['q'])})
+                             'q': binascii.unhexlify(k['q']),
+                             'sign': bool(k.get('sign')), 'encrypt': bool(k.get('encrypt'))})
             else:
                 if not ecc_curve:
                     ecc_curve = k.get('curve', 0)
-                keys.append({'name': k['name'], 's': binascii.unhexlify(k['s'])})
-        return self._load_parsed_keys(keys, is_ecc, ecc_curve, slot, key_features)
+                keys.append({'name': k['name'], 's': binascii.unhexlify(k['s']),
+                             'sign': bool(k.get('sign')), 'encrypt': bool(k.get('encrypt'))})
+        return self._load_parsed_keys(keys, is_ecc, ecc_curve, slot, key_features, key_index)
 
     def _long_to_bytes(self, n):
         """Convert a long integer to a byte string."""
@@ -763,7 +769,30 @@ class OnlyKey(object):
         s = binascii.unhexlify(('0' * (len(h) % 2) + h))
         return s
 
-    def _load_parsed_keys(self, keys, is_ecc, ecc_curve, slot, key_features):
+    @staticmethod
+    def _select_key(keys, key_features, key_index=None):
+        """Index of the key to load into a named slot.
+
+        key_index wins when given. Otherwise the purpose decides: 's' takes the
+        key marked for signing, 'd'/'b' the key marked for encryption. A file
+        without those marks falls back to the usual layout (primary key signs,
+        first subkey decrypts, a second subkey signs).
+        """
+        if key_index is not None:
+            if not 0 <= key_index < len(keys):
+                raise RuntimeError('Key number must be 0-{} for this file'.format(len(keys) - 1))
+            return key_index
+        if len(keys) == 1:
+            return 0
+        want = 'sign' if key_features == 's' else 'encrypt'
+        for i, k in enumerate(keys):
+            if k.get(want):
+                return i
+        if key_features == 's':
+            return 2 if len(keys) >= 3 else 0
+        return 1
+
+    def _load_parsed_keys(self, keys, is_ecc, ecc_curve, slot, key_features, key_index=None):
         """Load key material already parsed by pgp_bridge (OpenPGP.js) onto the OnlyKey.
 
         keys: list of {'name', 'p','q' (RSA, bytes)} or {'name', 's' (ECC, bytes)}.
@@ -774,11 +803,13 @@ class OnlyKey(object):
 
         print('Found {} key(s):'.format(len(keys)))
         for i, k in enumerate(keys):
+            use = ', '.join(w for w, on in (('signing', k.get('sign')), ('encryption', k.get('encrypt'))) if on)
+            use = ' ({})'.format(use) if use else ''
             if 'p' in k:
                 key_size = (len(k['p']) + len(k['q'])) * 8
-                print('  [{}] {} - RSA {} bits'.format(i, k['name'], key_size))
+                print('  [{}] {} - RSA {} bits{}'.format(i, k['name'], key_size, use))
             else:
-                print('  [{}] {} - ECC {} bytes'.format(i, k['name'], len(k['s'])))
+                print('  [{}] {} - ECC {} bytes{}'.format(i, k['name'], len(k['s']), use))
 
         if slot == 99:
             # Auto-assign: Slot 99 mode from OnlyKey App
@@ -798,12 +829,18 @@ class OnlyKey(object):
             if decryption_key:
                 self._load_single_key(decryption_key, 1, 'd', is_ecc, ecc_curve)
         else:
-            # Load single key to specified slot
-            if len(keys) == 1:
-                self._load_single_key(keys[0], slot, key_features, is_ecc, ecc_curve)
-            else:
-                print('Multiple keys found. Loading primary key to slot {}.'.format(slot))
-                self._load_single_key(keys[0], slot, key_features, is_ecc, ecc_curve)
+            # One key into the named slot. The purpose is never guessed: a
+            # key marked for the wrong use cannot sign or decrypt.
+            if key_features not in ('d', 's', 'b'):
+                raise RuntimeError(
+                    'Say what the key is for: s (signing), d (decryption) or b (backup). '
+                    'For example: loadkey <keyfile> RSA2 s')
+            chosen = self._select_key(keys, key_features, key_index)
+            if len(keys) > 1:
+                print('Loading key [{}] {} as the {} key.'.format(
+                    chosen, keys[chosen]['name'],
+                    {'s': 'signing', 'd': 'decryption', 'b': 'backup'}[key_features]))
+            self._load_single_key(keys[chosen], slot, key_features, is_ecc, ecc_curve)
 
     def _load_single_key(self, key_obj, slot, key_features, is_ecc=False, ecc_curve=0):
         """Load a single key (RSA or ECC) onto the OnlyKey device."""
@@ -855,11 +892,11 @@ class OnlyKey(object):
                 key_type_num += 32 + 128
 
             if slot > 4:
-                slot = 1  # Default RSA slot
+                raise RuntimeError('This is an RSA key. Choose a slot from RSA1 to RSA4.')
 
             hex_key = binascii.hexlify(key_data).decode('ascii')
             print('Loading RSA {} key to slot {}...'.format(rsa_type * 1024, slot))
-            self.setkey(slot, str(rsa_type), key_features if key_features else 'd', hex_key)
+            self.setkey(slot, str(rsa_type), key_features, hex_key)
 
     def restore_from_backup(self, backup_data):
         """Restore the OnlyKey from a backup file.

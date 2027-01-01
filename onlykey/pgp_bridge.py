@@ -8,8 +8,10 @@ Requires **Node.js** on PATH. The bundle lives in ``onlykey/openpgp_bridge/``.
 
 parse_armored() returns one of:
   {'type': 'pqc-composite', 'blob': <320-hex-char = 160 bytes>}
-  {'type': 'rsa', 'keys': [{'name','kind':'rsa','p','q'(hex)}, ...]}
-  {'type': 'ecc', 'keys': [{'name','kind':'ecc','s'(hex),'curve'(int)}, ...]}
+  {'type': 'rsa', 'keys': [{'name','kind':'rsa','p','q'(hex),'sign','encrypt'}, ...]}
+  {'type': 'ecc', 'keys': [{'name','kind':'ecc','s'(hex),'curve'(int),'sign','encrypt'}, ...]}
+
+'sign' / 'encrypt' are True on the key OpenPGP.js would use for that purpose.
 """
 
 import binascii
@@ -36,8 +38,9 @@ def parse_key_file(path, passphrase=None):
     """Parse an armored PGP private key file; return the bridge dict."""
     args = [_node(), _BRIDGE_JS, 'parse', path]
     if passphrase:
-        args.append(passphrase)
-    proc = subprocess.run(args, capture_output=True, text=True, timeout=120)
+        # On stdin, not the command line, where other programs could read it.
+        args.append('-')
+    proc = subprocess.run(args, input=passphrase or None, capture_output=True, text=True, timeout=120)
     if proc.returncode != 0:
         raise RuntimeError('PGP parse failed: ' + (proc.stderr.strip() or proc.stdout.strip()))
     return json.loads(proc.stdout)

@@ -305,9 +305,16 @@ Generates random private key on device
     - d - Use for decryption
     - b - Use for encryption/decryption of backups
   - For generating key see example [here](https://docs.crp.to/command-line.html#writing-private-keys-and-passwords).
+  - Generating a key replaces any key already stored in that slot, so `genkey` asks first. Add `--yes` to skip the question; scripts (no terminal) are not asked.
+
+#### loadkey [keyfile] [slot] [features] [key number]
+Loads an OpenPGP private key (RSA, or ECC) from an armored key file. Requires config mode and **Node.js** on PATH.
+  - With no [slot], or `auto`, the decryption key goes to slot 1 and the signing key to slot 2 (RSA1/RSA2 or ECC1/ECC2).
+  - With a named slot (RSA1 - RSA4, ECC1 - ECC16), [features] is required and one key is loaded: `s` loads the signing key from the file, `d` (or `b`, backup) the encryption key. For example `loadkey mykey.asc RSA3 d` then `loadkey mykey.asc RSA4 s`.
+  - [key number] loads that key from the file instead: 0 is the primary key, 1 the first subkey. `loadkey` lists the keys it finds.
 
 #### loadpqc [keyfile] [PQC1-PQC4] [passphrase]
-Loads a composite post-quantum PGP private key (ML-KEM-768 + X25519 / ML-DSA-65 + Ed25519, IETF OpenPGP-PQC) from an armored key file into one of the four PQC slots (the RSA slots). Requires firmware v3.1.0 or newer, config mode, and **Node.js** on PATH (the key file is parsed with the bundled OpenPGP.js). A raw 160-byte seed blob can instead be loaded with `setkey PQC1 p [hex]`.
+Loads a composite post-quantum PGP private key (ML-KEM-768 + X25519 / ML-DSA-65 + Ed25519, IETF OpenPGP-PQC) from an armored key file into one of the four PQC slots (the RSA slots). Requires firmware v3.1.0 or newer, config mode, and **Node.js** on PATH (the key file is parsed with the bundled OpenPGP.js). A raw 160-byte seed blob can instead be loaded with `setkey PQC1 p [hex]`. Leave [passphrase] out to be asked for it.
 
 #### wipekey [key id]
 Erases key stored at [key id]
@@ -315,7 +322,7 @@ Erases key stored at [key id]
 
 ### age plugin (age-plugin-onlykey)
 Installed with `pip3 install "onlykey[age]"`. Lets [age](https://age-encryption.org) encrypt to and decrypt with an OnlyKey using X-Wing (ML-KEM-768 + X25519) keys. Requires firmware v3.1.0 or newer.
-  - `age-plugin-onlykey --generate` - generate an X-Wing key on the device
+  - `age-plugin-onlykey --generate` - generate an X-Wing key on the device. Without `--slot` it uses ECC1, and it replaces any key already in the slot, so it asks first (`--yes` skips the question)
   - `age-plugin-onlykey --identity` / `--recipient` - print the identity file line / the recipient for a stored key
   - `age-plugin-onlykey --derived --label NAME --recipient` - a derived recipient for a label; the private key never leaves the device and the same label gives the same recipient in the OnlyKey web app
   - add `--native` to `--recipient` to print the same key as age's own post-quantum recipient (`age1pq1...`). age 1.3+, [typage](https://github.com/FiloSottile/typage), and [rage](https://github.com/str4d/rage) or older age with `age-plugin-pq` can then encrypt to the OnlyKey without this plugin installed; decryption still uses the OnlyKey identity.

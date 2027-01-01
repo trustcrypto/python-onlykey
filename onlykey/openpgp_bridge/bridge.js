@@ -1,6 +1,9 @@
 // openpgp-bridge.js — Node bridge over the modified OpenPGP.js (PQC-aware).
 // Commands:
 //   parse <keyfile> [passphrase]   -> JSON: composite -> 160B blob; RSA -> p/q; ECC -> scalar+curve
+//   A passphrase of '-' means: read it from stdin (keeps it off the command line).
+//   Each classic key also carries sign / encrypt: true when OpenPGP.js would use
+//   that key for signing / encryption (from the key flags).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -42,13 +45,19 @@ async function parseKey(openpgp, armored, passphrase) {
     try { cn = packet.getAlgorithmInfo().curve; } catch (e) { try { cn = packet.publicParams.oid.getName(); } catch (_) {} }
     return { kind: 'ecc', s: s ? hex(s) : null, curve: CURVE[normCurve(cn)] || 0 };
   };
-  const keys = [Object.assign({ name: 'Primary Key' }, one(primary))];
-  for (const sk of key.subkeys) keys.push(Object.assign({ name: 'Subkey' }, one(sk.keyPacket)));
+  const idOf = (k) => { try { return k.getKeyID().toHex(); } catch (e) { return null; } };
+  let signId = null, encId = null;
+  try { signId = idOf(await key.getSigningKey()); } catch (e) {}
+  try { encId = idOf(await key.getEncryptionKey()); } catch (e) {}
+  const use = (k) => { const id = idOf(k); return { sign: !!id && id === signId, encrypt: !!id && id === encId }; };
+  const keys = [Object.assign({ name: 'Primary Key' }, one(primary), use(key))];
+  for (const sk of key.subkeys) keys.push(Object.assign({ name: 'Subkey' }, one(sk.keyPacket), use(sk)));
   return { type: keys.some(k => k.kind === 'rsa') ? 'rsa' : 'ecc', keys };
 }
 
 (async () => {
-  const [cmd, keyfile, passphrase] = process.argv.slice(2);
+  let [cmd, keyfile, passphrase] = process.argv.slice(2);
+  if (passphrase === '-') passphrase = fs.readFileSync(0, 'utf8').replace(/\r?\n$/, '');
   const openpgp = loadOpenPGP(path.join(__dirname, 'openpgp.js'));
   if (cmd === 'parse') {
     const out = await parseKey(openpgp, fs.readFileSync(keyfile, 'utf8'), passphrase);
