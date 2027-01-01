@@ -4,7 +4,10 @@ Replaces PGPy. OpenPGP.js understands both classic keys (RSA / ECC) **and** the
 IETF OpenPGP-PQC composite keys (ML-DSA-65 + ML-KEM-768) that PGPy cannot read,
 and it is the same engine the web app uses — so parsing behaviour matches.
 
-Requires **Node.js** on PATH. The bundle lives in ``onlykey/openpgp_bridge/``.
+Uses **Node.js** when it is on PATH. The bundle lives in ``onlykey/openpgp_bridge/``.
+Without Node.js the key file is read in Python instead (``pgp_keyfile``), which
+handles the usual RSA, Ed25519/X25519 and composite key files and gives the
+same result. ``ONLYKEY_PGP_PARSER=python`` or ``=node`` picks one explicitly.
 
 parse_armored() returns one of:
   {'type': 'pqc-composite', 'blob': <320-hex-char = 160 bytes>}
@@ -34,8 +37,31 @@ def _node():
     return node
 
 
+def _use_python():
+    """True when the key file is read in Python, not by OpenPGP.js."""
+    choice = os.environ.get('ONLYKEY_PGP_PARSER', '').strip().lower()
+    if choice in ('python', 'node'):
+        return choice == 'python'
+    return not shutil.which('node')
+
+
+def _parse_in_python(path, passphrase):
+    from . import pgp_keyfile
+    with open(path, 'rb') as f:
+        data = f.read()
+    try:
+        return pgp_keyfile.parse(data, passphrase)
+    except pgp_keyfile.Unsupported as e:
+        raise RuntimeError('PGP parse failed: {}. Node.js is not installed; with it, '
+                           'more kinds of key file can be read.'.format(e))
+    except ValueError as e:
+        raise RuntimeError('PGP parse failed: {}'.format(e))
+
+
 def parse_key_file(path, passphrase=None):
     """Parse an armored PGP private key file; return the bridge dict."""
+    if _use_python():
+        return _parse_in_python(path, passphrase)
     args = [_node(), _BRIDGE_JS, 'parse', path]
     if passphrase:
         # On stdin, not the command line, where other programs could read it.
